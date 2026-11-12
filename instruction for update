@@ -1,6 +1,6 @@
 git status
 git add .
-git commit -m "splash screen"
+git commit -m "face id fix"
 git push origin main
 npm run build
 npx cap copy

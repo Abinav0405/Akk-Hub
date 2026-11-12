@@ -25,9 +25,10 @@ async function getFaceApi() {
 async function getFaceDetectorOptions() {
     if (!faceDetectorOptions) {
         const faceapi = await getFaceApi();
+        // 320 (not 224): a tighter face box → better-aligned landmarks → a steadier face template.
         faceDetectorOptions = new faceapi.TinyFaceDetectorOptions({
-            inputSize: 224,
-            scoreThreshold: 0.2,
+            inputSize: 320,
+            scoreThreshold: 0.3,
         });
     }
     return faceDetectorOptions;
@@ -285,6 +286,43 @@ export function compareFaces(descriptor1, descriptor2) {
     }
 
     return Math.sqrt(sum);
+}
+
+/*
+ * Face ID sampling. One camera frame gives a noisy template (blur, exposure still settling, a
+ * half-blink), so a genuine face can land just over the threshold and fail — which is why people
+ * needed several tries. Every check and every enrolment now averages several clear frames.
+ */
+
+/** Client match threshold. The server rejects at ≥ 0.50; this keeps a little margin under it. */
+export const FACE_MATCH_THRESHOLD = 0.47;
+/** Ignore frames right after the camera starts: exposure and focus are still settling. */
+export const FACE_WARMUP_MS = 700;
+/** Only frames the detector is fairly sure about are used as samples. */
+const MIN_SAMPLE_SCORE = 0.5;
+
+/** Is this detection clear enough to use for matching / enrolment? */
+export function isUsableFaceSample(detection) {
+    return Boolean(detection?.descriptor) && (detection?.detection?.score ?? 0) >= MIN_SAMPLE_SCORE;
+}
+
+/**
+ * Mean of several 128-D face descriptors, dropping odd frames (far from the rest) when there
+ * are enough to spare. Returns a Float32Array, or null with no valid input.
+ */
+export function averageDescriptors(list) {
+    const valid = (list || []).filter((d) => d && d.length === 128);
+    if (!valid.length) return null;
+    const mean = (arr) => {
+        const out = new Float32Array(128);
+        for (const d of arr) for (let i = 0; i < 128; i += 1) out[i] += d[i];
+        for (let i = 0; i < 128; i += 1) out[i] /= arr.length;
+        return out;
+    };
+    const m = mean(valid);
+    if (valid.length < 4) return m;
+    const kept = valid.filter((d) => compareFaces(d, m) <= 0.35);
+    return kept.length >= Math.ceil(valid.length / 2) && kept.length < valid.length ? mean(kept) : m;
 }
 
 /**

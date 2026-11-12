@@ -28,6 +28,7 @@ import {
     parseLoginError,
     persistRoleSession,
     registerLoginDevice,
+    refreshFaceTemplate,
     rememberLastWorker,
     revokeLoginDevice,
     signInWorker,
@@ -161,6 +162,7 @@ export default function QuickLogin() {
             throw { userMessage: text };
         }
         if (!result?.session_token) throw { userMessage: 'Face ID not recognized' };
+        refreshFaceTemplate(result.session_token, embedding);
         loginRef.current = {
             worker: { employee_id: result.employee_id, employee_name: result.employee_name },
             token: result.session_token,

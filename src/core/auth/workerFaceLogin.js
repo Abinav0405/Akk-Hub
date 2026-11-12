@@ -5,7 +5,7 @@
  * Face ID enabled; the session is issued only once complete_worker_login_after_face passes.
  * Errors are thrown as `{ userMessage }`, which FaceMatchPrompt shows on its failure screen.
  */
-import { completeWorkerLoginAfterFace, enrollWorkerFace, parseLoginError } from '@/core/auth/timesheetSession';
+import { completeWorkerLoginAfterFace, enrollWorkerFace, parseLoginError, refreshFaceTemplate } from '@/core/auth/timesheetSession';
 
 const reject = (error, fallback) => {
     throw { userMessage: parseLoginError(error, fallback) };
@@ -37,6 +37,7 @@ export async function verifyFaceChallenge(challengeId, liveEmbedding) {
         reject(error, 'Face ID not recognized');
     }
     if (!token) reject(null, 'Face ID not recognized');
+    refreshFaceTemplate(token, liveEmbedding);
     return token;
 }
 

@@ -511,6 +511,17 @@ export async function enrollWorkerFace({ employeeId, password, workerType, faceE
     return !!data;
 }
 
+/**
+ * After a face login: nudge the worker's saved face towards this (averaged) live face so it
+ * adapts to their phone and lighting (migration 109). Best effort — never blocks or fails a login.
+ */
+export function refreshFaceTemplate(sessionToken, liveEmbedding) {
+    if (!sessionToken || !Array.isArray(liveEmbedding) || liveEmbedding.length !== 128) return;
+    void Promise.resolve(
+        supabase.rpc('refresh_face_template', { p_session_token: sessionToken, p_live_embedding: liveEmbedding }),
+    ).catch(() => {});
+}
+
 /** Upgrade a face_challenge token to a full portal session. */
 export async function completeWorkerLoginAfterFace(challengeId, liveEmbedding = null) {
     const { data, error } = await supabase.rpc('complete_worker_login_after_face', {

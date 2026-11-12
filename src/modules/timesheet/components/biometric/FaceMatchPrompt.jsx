@@ -9,11 +9,11 @@
  * that fills white clockwise as the scan progresses (green on success, red on failure), and a
  * glass hint pill at the bottom.
  *
- * mode 'verify': compares the live face with the enrolled embedding (face-api.js). After two
- *   matching frames it calls onMatched(liveEmbedding) — the parent sends that to the
+ * mode 'verify': compares the live face with the enrolled embedding (face-api.js). Once the
+ *   average of the last few clear frames matches it calls onMatched(liveEmbedding) — the parent sends that to the
  *   server (complete_worker_login_after_face), which re-checks the distance. Throw to signal a
  *   reject; a thrown `{ userMessage }` is shown on the failure screen.
- * mode 'enroll': waits for a few well-posed frames, then calls onEnrolled(embedding).
+ * mode 'enroll': averages several clear, well-posed frames, then calls onEnrolled(embedding).
  * mode 'server': same capture as enroll, but calls onMatched(embedding) and lets the server
  *   decide (one-tap Face ID on a remembered phone — the enrolled face never reaches the phone).
  *
@@ -26,11 +26,15 @@ import { CheckCircle2 } from 'lucide-react';
 import { BIO_SPRING, FaceIdGlyph } from '@/modules/timesheet/components/biometric/BiometricGlyph';
 import { biometricHaptic } from '@/core/auth/biometric';
 import {
+    FACE_MATCH_THRESHOLD,
+    FACE_WARMUP_MS,
     arrayToDescriptor,
+    averageDescriptors,
     compareFaces,
     descriptorToArray,
     detectFaceWithLandmarks,
     getFacePoseFeedback,
+    isUsableFaceSample,
     loadModels,
 } from '@/core/auth/faceRecognition';
 import { useSheetLayout } from '@/core/platform';
@@ -38,11 +42,16 @@ import { requestCameraPermissionWithFallback } from '@/core/permissions';
 import { registerNativeBackHandler, setNativeSystemBarsSurface } from '@/core/nativeShell';
 import './biometric.css';
 
-/** Same thresholds the server-side check was tuned to (server rejects at ≥ 0.50). */
-const MATCH_THRESHOLD = 0.44;
-const MATCHES_NEEDED = 2;
-const MISMATCH_FRAMES_PER_ATTEMPT = 8;
-const GOOD_FRAMES_TO_ENROLL = 4;
+/** Server rejects at ≥ 0.50 — see faceRecognition.js. */
+const MATCH_THRESHOLD = FACE_MATCH_THRESHOLD;
+/** Live frames averaged before comparing (one frame alone is too noisy). */
+const VERIFY_WINDOW = 5;
+const VERIFY_MIN_SAMPLES = 3;
+/** About 4 s of clear, well-posed frames that still don't match before an attempt fails. */
+const MISMATCH_FRAMES_PER_ATTEMPT = 20;
+/** Clear frames averaged into the saved face (enroll) or the face sent to the server. */
+const SAMPLES_TO_ENROLL = 6;
+const SAMPLES_FOR_SERVER = 5;
 const MAX_ATTEMPTS = 3;
 const FRAME_MS = 200;
 /** Short: the login curtain keeps this same screen up while the portal loads. */
@@ -192,9 +201,9 @@ export default function FaceMatchPrompt({
     const timerRef = useRef(null);
     const busyRef = useRef(false); // a detection frame is in flight
     const doneRef = useRef(false); // captured — ignore further frames
-    const matchesRef = useRef(0);
+    const samplesRef = useRef([]); // clear, well-posed descriptors in this attempt
+    const warmUntilRef = useRef(0); // camera still settling until this time
     const mismatchRef = useRef(0);
-    const goodFramesRef = useRef(0);
     const noFaceFramesRef = useRef(0);
     const runIdRef = useRef(0);
     const doneCbRef = useRef(onDone);
@@ -275,8 +284,7 @@ export default function FaceMatchPrompt({
                     // A single missed frame is common; only reset after a few in a row.
                     noFaceFramesRef.current += 1;
                     if (noFaceFramesRef.current >= 3) {
-                        matchesRef.current = 0;
-                        goodFramesRef.current = 0;
+                        samplesRef.current = [];
                         setProgress(0);
                         setPhase('position');
                         setHint('Looking for your face');
@@ -287,8 +295,7 @@ export default function FaceMatchPrompt({
 
                 const pose = getFacePoseFeedback(detection, video.videoWidth, video.videoHeight);
                 if (!pose.ok) {
-                    matchesRef.current = 0;
-                    goodFramesRef.current = 0;
+                    samplesRef.current = [];
                     setProgress(0.08);
                     setPhase('position');
                     setHint(shortHint(pose.message));
@@ -297,26 +304,36 @@ export default function FaceMatchPrompt({
 
                 setPhase('hold');
 
+                // Camera still adjusting, or a blurry / unsure frame: neither helps nor counts against.
+                if (Date.now() < warmUntilRef.current || !isUsableFaceSample(detection)) {
+                    setProgress((p) => Math.max(p, 0.15));
+                    return;
+                }
+                const samples = samplesRef.current;
+                samples.push(detection.descriptor);
+
                 if (mode === 'enroll' || mode === 'server') {
-                    goodFramesRef.current += 1;
-                    setProgress(0.2 + (goodFramesRef.current / GOOD_FRAMES_TO_ENROLL) * 0.55);
-                    if (goodFramesRef.current >= GOOD_FRAMES_TO_ENROLL) capture(detection.descriptor);
+                    const need = mode === 'enroll' ? SAMPLES_TO_ENROLL : SAMPLES_FOR_SERVER;
+                    setProgress(0.2 + (Math.min(samples.length, need) / need) * 0.55);
+                    if (samples.length >= need) capture(averageDescriptors(samples));
                     return;
                 }
 
-                const distance = compareFaces(detection.descriptor, stored);
-                if (distance < MATCH_THRESHOLD) {
-                    mismatchRef.current = 0;
-                    matchesRef.current += 1;
-                    setProgress(0.3 + (matchesRef.current / MATCHES_NEEDED) * 0.45);
-                    if (matchesRef.current >= MATCHES_NEEDED) capture(detection.descriptor);
-                } else {
-                    matchesRef.current = 0;
-                    mismatchRef.current += 1;
-                    setProgress(0.25);
-                    if (mismatchRef.current >= MISMATCH_FRAMES_PER_ATTEMPT) {
-                        fail('Make sure your face is clearly visible and well lit, or sign in with your password.');
-                    }
+                if (samples.length > VERIFY_WINDOW) samples.shift();
+                if (samples.length < VERIFY_MIN_SAMPLES) {
+                    setProgress(0.2 + (samples.length / VERIFY_MIN_SAMPLES) * 0.3);
+                    return;
+                }
+                const live = averageDescriptors(samples);
+                if (compareFaces(live, stored) < MATCH_THRESHOLD) {
+                    setProgress(0.75);
+                    capture(live);
+                    return;
+                }
+                mismatchRef.current += 1;
+                setProgress(0.5);
+                if (mismatchRef.current >= MISMATCH_FRAMES_PER_ATTEMPT) {
+                    fail('Make sure your face is clearly visible and well lit, or sign in with your password.');
                 }
             } catch (error) {
                 console.error('Face detection error:', error);
@@ -331,9 +348,8 @@ export default function FaceMatchPrompt({
         stopCamera();
         const runId = runIdRef.current;
         doneRef.current = false;
-        matchesRef.current = 0;
+        samplesRef.current = [];
         mismatchRef.current = 0;
-        goodFramesRef.current = 0;
         noFaceFramesRef.current = 0;
         setPhase('position');
         setProgress(0);
@@ -368,6 +384,7 @@ export default function FaceMatchPrompt({
             streamRef.current = stream;
             videoRef.current.srcObject = stream;
             await videoRef.current.play().catch(() => {});
+            warmUntilRef.current = Date.now() + FACE_WARMUP_MS;
             setHint('Looking for your face');
             timerRef.current = window.setInterval(() => void onFrame(runId, stored), FRAME_MS);
         } catch (error) {
