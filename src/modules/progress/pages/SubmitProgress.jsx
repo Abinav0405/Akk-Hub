@@ -52,15 +52,15 @@ import {
     packageHeading,
 } from '@/modules/progress/lib/sectionLabel';
 
-/** Uploaded attachments have no live capture metadata — crop to the shared aspect
- *  ratio for a consistent grid, but skip the overlay (no real GPS/time to burn in). */
+/** Uploaded attachments have no live capture metadata — keep the photo's own shape
+ *  (never crop or zoom it) and skip the overlay (no real GPS/time to burn in). */
 async function processUploadedFiles(fileList) {
     const files = Array.from(fileList || []).filter((f) => isLikelyImageFile(f));
     const results = [];
     for (const file of files) {
         try {
             const img = await loadImageFromFile(file);
-            const canvas = await captureFrameToCanvas(img, PHOTO_ASPECT_RATIO, PHOTO_CAPTURE_MAX_WIDTH, null, false);
+            const canvas = await captureFrameToCanvas(img, null, PHOTO_CAPTURE_MAX_WIDTH, null, false);
             const verificationCode = generateVerificationCode();
             const branding = await getCompanyBranding().catch(() => null);
             drawVerificationMark(canvas.getContext('2d'), canvas.width, canvas.height, verificationCode, branding);
@@ -1136,10 +1136,10 @@ function ReviewSheet({ photos, onRemove, onRetakeAll, onAddMore, onUploadMore, o
                     {photos.map((p, i) => (
                         <div key={p.url} className="min-w-0 max-w-full space-y-1.5">
                             <div
-                                className="relative overflow-hidden rounded-xl border border-border"
+                                className="relative overflow-hidden rounded-xl border border-border bg-slate-100"
                                 style={{ aspectRatio: PHOTO_ASPECT_RATIO }}
                             >
-                                <img src={p.url} alt="" className="h-full w-full object-cover" />
+                                <img src={p.url} alt="" className="h-full w-full object-contain" />
                                 {p.uploaded && (
                                     <span className="absolute bottom-1.5 left-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white">
                                         Attachment

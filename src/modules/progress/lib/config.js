@@ -1,11 +1,11 @@
 /**
- * Fixed output aspect ratio for every captured site-progress photo (width / height).
- * 4:3 is a placeholder pending Abinav's decision (PROJECT_PLAN.md action item #3) —
- * change this one constant to retune every photo across the whole app.
+ * Shape (width / height) of the photo SLOTS in grids, PDFs and print previews.
+ * Photos themselves are never cropped to it: camera shots and uploads keep their
+ * own shape and are letterboxed (object-contain) into these slots.
  */
 export const PHOTO_ASPECT_RATIO = 4 / 3;
 
-/** Longest output width (4:3 → 2560×1920). Never upscaled past the camera/file source. */
+/** Longest stored edge (e.g. 2560×1920 or 1920×2560). Never upscaled past the source. */
 export const PHOTO_CAPTURE_MAX_WIDTH = 2560;
 
 /**

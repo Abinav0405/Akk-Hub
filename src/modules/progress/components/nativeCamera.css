@@ -1,0 +1,26 @@
+/*
+ * While the native camera (HubCameraPlugin) is open, its picture sits BEHIND the
+ * WebView. Everything except the camera screen stops painting so the frame area
+ * stays see-through; the camera screen paints black around the frame itself.
+ */
+html.akk-native-cam,
+html.akk-native-cam body,
+html.akk-native-cam #root {
+  background: transparent !important;
+}
+
+html.akk-native-cam body::before,
+html.akk-native-cam body::after {
+  display: none !important;
+}
+
+html.akk-native-cam body * {
+  visibility: hidden;
+}
+
+html.akk-native-cam .akk-native-cam-root,
+html.akk-native-cam .akk-native-cam-root *,
+html.akk-native-cam [data-sonner-toaster],
+html.akk-native-cam [data-sonner-toaster] * {
+  visibility: visible;
+}

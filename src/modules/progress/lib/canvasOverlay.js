@@ -565,7 +565,15 @@ async function captureHighResStill(source) {
   return { bitmap: source, width: preview.width, height: preview.height };
 }
 
-function cropToAspect(sourceW, sourceH, aspectRatio, zoom = 1) {
+/** Falsy / non-positive `aspectRatio` means "keep the source's own shape" (no crop). */
+function resolveAspect(sourceW, sourceH, aspectRatio) {
+  const ar = Number(aspectRatio);
+  if (Number.isFinite(ar) && ar > 0) return ar;
+  return sourceW > 0 && sourceH > 0 ? sourceW / sourceH : PHOTO_ASPECT_RATIO;
+}
+
+function cropToAspect(sourceW, sourceH, aspectRatioIn, zoom = 1) {
+  const aspectRatio = resolveAspect(sourceW, sourceH, aspectRatioIn);
   const sourceRatio = sourceW / sourceH;
   let sx;
   let sy;
@@ -650,15 +658,19 @@ export async function captureFrameToCanvas(source, aspectRatio, maxWidth, lines,
  * JPEG. Upscale so the caller-drawn mark still has ~2px modules. Never exceed
  * maxWidth; never upscale a normal full-res capture.
  */
-function cropIntoCanvas(bitmap, sourceW, sourceH, aspectRatio, maxWidth, cropZoom) {
+function cropIntoCanvas(bitmap, sourceW, sourceH, aspectRatioIn, maxWidth, cropZoom) {
+  const aspectRatio = resolveAspect(sourceW, sourceH, aspectRatioIn);
   const { sx, sy, sw, sh } = cropToAspect(sourceW, sourceH, aspectRatio, cropZoom);
   const MIN_VERIFY_WIDTH = 720;
-  const cap = Math.max(1, Math.round(maxWidth || sw));
-  let outputWidth = Math.max(1, Math.round(Math.min(cap, sw)));
-  if (outputWidth < MIN_VERIFY_WIDTH && cap >= MIN_VERIFY_WIDTH) {
+  // `maxWidth` caps the LONG edge so a portrait photo is not stored taller than a
+  // landscape one is wide (2560 × 3413 for a 3:4 shot would just waste bytes).
+  const longCap = Math.max(1, Math.round(maxWidth || Math.max(sw, sh)));
+  const widthCap = aspectRatio >= 1 ? longCap : Math.max(1, Math.round(longCap * aspectRatio));
+  let outputWidth = Math.max(1, Math.round(Math.min(widthCap, sw)));
+  if (outputWidth < MIN_VERIFY_WIDTH && longCap >= MIN_VERIFY_WIDTH) {
     outputWidth = MIN_VERIFY_WIDTH;
   }
-  const outputHeight = Math.round(outputWidth / aspectRatio);
+  const outputHeight = Math.max(1, Math.round(outputWidth / aspectRatio));
   const canvas = document.createElement('canvas');
   canvas.width = outputWidth;
   canvas.height = outputHeight;

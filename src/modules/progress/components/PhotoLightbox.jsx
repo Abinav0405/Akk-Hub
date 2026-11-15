@@ -48,7 +48,7 @@ const FilmstripThumb = memo(function FilmstripThumb({ id, url, active, label, on
             }`}
         >
             {url ? (
-                <img src={url} alt="" className="h-full w-full object-cover" loading="lazy" decoding="async" />
+                <img src={url} alt="" className="h-full w-full object-contain" loading="lazy" decoding="async" />
             ) : (
                 <div className="h-full w-full bg-white/10" />
             )}

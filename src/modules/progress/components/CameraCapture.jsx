@@ -32,6 +32,17 @@ import {
     stopNativeUltraWidePreview,
     captureNativeUltraWideStill,
 } from '@/modules/progress/lib/capacitorCamera';
+import {
+    hubCameraAvailable,
+    hubCameraStart,
+    hubCameraStop,
+    hubCameraSetRect,
+    hubCameraSetZoom,
+    hubCameraSetTorch,
+    hubCameraCaptureBlob,
+    rectOf,
+} from '@/modules/progress/lib/hubCamera';
+import './nativeCamera.css';
 
 const DIGITAL_ZOOM_MAX = 8;
 
@@ -148,6 +159,8 @@ export default function CameraCapture({
     const [lens, setLens] = useState('wide');
     const [ultraSupport, setUltraSupport] = useState(null);
     const [useNativePreview, setUseNativePreview] = useState(false);
+    // Android app: CameraX draws the full-sensor picture behind the WebView (true 1x).
+    const [nativeCam] = useState(() => hubCameraAvailable());
     // Flash: the camera light stays on while this is on (through every shot) until it is turned
     // off or the camera closes. Only shown when the current lens has a light.
     const [torchSupported, setTorchSupported] = useState(false);
@@ -185,20 +198,52 @@ export default function CameraCapture({
         nativePreviewBlobRef.current = null;
     }, []);
 
-    // Fit a PHOTO_ASPECT_RATIO box inside the viewfinder area (letterboxed, centred).
-    // Re-measured on rotate / resize so it always matches what capture will crop.
+    // Shape (w/h) of the frames the camera actually delivers. The saved photo keeps
+    // this exact shape — no forced 4:3 crop, which cut ~44% off a portrait shot.
+    const [sourceAspect, setSourceAspect] = useState(PHOTO_ASPECT_RATIO);
+    const syncSourceAspect = useCallback((el) => {
+        const w = Number(el?.videoWidth || el?.naturalWidth) || 0;
+        const h = Number(el?.videoHeight || el?.naturalHeight) || 0;
+        if (!w || !h) return;
+        const next = w / h;
+        setSourceAspect((prev) => (Math.abs(prev - next) < 0.005 ? prev : next));
+    }, []);
+
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video) return undefined;
+        const onDims = () => syncSourceAspect(video);
+        video.addEventListener('loadedmetadata', onDims);
+        // 'resize' fires when the stream's frame size changes (rotation, lens switch).
+        video.addEventListener('resize', onDims);
+        onDims();
+        return () => {
+            video.removeEventListener('loadedmetadata', onDims);
+            video.removeEventListener('resize', onDims);
+        };
+    }, [syncSourceAspect]);
+
+    // Switching between the WebView stream and the native ultra-wide preview: take the
+    // shape of whichever source is now visible.
+    useEffect(() => {
+        syncSourceAspect(useNativePreview ? nativeImgRef.current : videoRef.current);
+    }, [useNativePreview, syncSourceAspect]);
+
+    // Fit a box of the camera's own shape inside the viewfinder area (letterboxed,
+    // centred). Re-measured on rotate / resize so it always matches the saved photo.
     useLayoutEffect(() => {
         const el = viewfinderRef.current;
         if (!el) return undefined;
+        const ratio = sourceAspect > 0 ? sourceAspect : PHOTO_ASPECT_RATIO;
         const measure = () => {
             const aw = el.clientWidth;
             const ah = el.clientHeight;
             if (!aw || !ah) return;
             let w = aw;
-            let h = w / PHOTO_ASPECT_RATIO;
+            let h = w / ratio;
             if (h > ah) {
                 h = ah;
-                w = h * PHOTO_ASPECT_RATIO;
+                w = h * ratio;
             }
             w = Math.round(w);
             h = Math.round(h);
@@ -216,7 +261,29 @@ export default function CameraCapture({
         const ro = new ResizeObserver(measure);
         ro.observe(el);
         return () => ro.disconnect();
-    }, []);
+    }, [sourceAspect]);
+
+    // Native camera: the full 4:3 sensor, upright with the screen.
+    useEffect(() => {
+        if (!nativeCam) return undefined;
+        const update = () => setSourceAspect(window.innerWidth >= window.innerHeight ? 4 / 3 : 3 / 4);
+        update();
+        window.addEventListener('resize', update);
+        return () => window.removeEventListener('resize', update);
+    }, [nativeCam]);
+
+    // The native picture sits behind the page: stop the rest of the app painting over it.
+    useEffect(() => {
+        if (!nativeCam || !active) return undefined;
+        document.documentElement.classList.add('akk-native-cam');
+        return () => document.documentElement.classList.remove('akk-native-cam');
+    }, [nativeCam, active]);
+
+    // Keep the native picture exactly under the frame box.
+    useLayoutEffect(() => {
+        if (!nativeCam || !cameraReady || !frameRef.current) return;
+        hubCameraSetRect(rectOf(frameRef.current));
+    }, [nativeCam, cameraReady, frameBox]);
 
     useEffect(() => {
         if (!active) return undefined;
@@ -410,8 +477,45 @@ export default function CameraCapture({
             return true;
         };
 
+        const startNativeCam = async () => {
+            const pending = pendingZoomRef.current;
+            pendingZoomRef.current = null;
+            const wantFront = facingIntent === 'user';
+            const info = await hubCameraStart({
+                facing: wantFront ? 'front' : 'back',
+                zoom: wantFront ? 1 : (pending != null ? pending : 1),
+                rect: rectOf(frameRef.current),
+            });
+            // A newer start (or the cleanup's stop) already owns the camera - leave it alone.
+            if (cancelled) return;
+            const caps = { supported: true, native: true, min: info.zoomMin, max: info.zoomMax, value: info.zoom };
+            zoomCapsRef.current = caps;
+            setZoomCaps(caps);
+            zoomRef.current = info.zoom;
+            setZoom(info.zoom);
+            setLens('wide');
+            const noUltra = { available: false, method: null, deviceId: null, nativeCameraId: null, zoom: null };
+            ultraSupportRef.current = noUltra;
+            setUltraSupport(noUltra);
+            setStreamFacing(info.facing === 'front' ? 'user' : 'environment');
+            setTorchSupported(info.hasFlash);
+            if (info.hasFlash && flashOnRef.current) {
+                const lit = await hubCameraSetTorch(true);
+                if (!lit && !cancelled) setFlashOn(false);
+            } else if (!info.hasFlash && flashOnRef.current) {
+                setFlashOn(false);
+            }
+            if (cancelled) return;
+            setUseNativePreview(false);
+            setCameraReady(true);
+        };
+
         (async () => {
             try {
+                if (nativeCam) {
+                    await startNativeCam();
+                    return;
+                }
                 await stopNativeUltraWidePreview();
                 if (cancelled) return;
                 const support = ultraSupportRef.current;
@@ -530,6 +634,11 @@ export default function CameraCapture({
 
         return () => {
             cancelled = true;
+            if (nativeCam) {
+                hubCameraStop();
+                setCameraReady(false);
+                return;
+            }
             detachStreamFromVideo(videoRef.current, streamRef.current);
             streamRef.current = null;
             stopNativeUltraWidePreview();
@@ -538,7 +647,7 @@ export default function CameraCapture({
                 setZoomCaps({ supported: false, min: 1, max: 1 });
             }
         };
-    }, [active, session, deviceId, facingIntent, foreground, lens, revokeNativePreviewUrl]);
+    }, [active, session, deviceId, facingIntent, foreground, lens, revokeNativePreviewUrl, nativeCam]);
 
     const clampZoom = useCallback((value) => {
         const support = ultraSupportRef.current;
@@ -551,6 +660,19 @@ export default function CameraCapture({
     }, []);
 
     const commitZoom = useCallback((value) => {
+        // Native camera: one zoom range from the hardware (below 1 = ultra-wide where the phone has it).
+        if (zoomCapsRef.current.native) {
+            const caps = zoomCapsRef.current;
+            const next = Math.min(caps.max, Math.max(caps.min, Number(value) || 1));
+            zoomRef.current = next;
+            if (zoomRafRef.current) cancelAnimationFrame(zoomRafRef.current);
+            zoomRafRef.current = requestAnimationFrame(() => {
+                zoomRafRef.current = null;
+                setZoom(next);
+                hubCameraSetZoom(next);
+            });
+            return next;
+        }
         const support = ultraSupportRef.current;
         if (support?.available && facingIntent !== 'user') {
             if (value < 0.75) {
@@ -688,16 +810,17 @@ export default function CameraCapture({
         const video = videoRef.current;
         const loc = positionRef.current;
         const nativeUltra = useNativePreviewRef.current && lensRef.current === 'ultra';
+        const nativeShot = Boolean(zoomCapsRef.current.native);
         if (capturingRef.current || photosRef.current.length >= MAX_PHOTOS_PER_STAGE) return;
         if (pendingCountRef.current >= MAX_PENDING_CAPTURES) return;
-        if (!nativeUltra && (!video || !video.videoWidth)) return;
+        if (!nativeShot && !nativeUltra && (!video || !video.videoWidth)) return;
         if (!Number.isFinite(loc?.lat) || !Number.isFinite(loc?.lng)) {
             toast.error('Wait until location and coordinates are identified, then try again.');
             return;
         }
         capturingRef.current = true;
         // Only the native ultra-wide still (a Camera2 round trip) is genuinely async.
-        if (nativeUltra) setIsCapturing(true);
+        if (nativeUltra || nativeShot) setIsCapturing(true);
         setShutterFlash(true);
         window.setTimeout(() => setShutterFlash(false), 70);
         try {
@@ -707,7 +830,10 @@ export default function CameraCapture({
             const hardwareZoom = zoomCapsRef.current.supported && lensRef.current !== 'ultra';
             let source = video;
             let cropZoom = 1;
-            if (lensRef.current === 'ultra') {
+            if (nativeShot) {
+                // Zoom is already applied by the camera hardware; the still is the full frame shown.
+                source = await loadImageFromFile(await hubCameraCaptureBlob());
+            } else if (lensRef.current === 'ultra') {
                 if (nativeUltra) {
                     let blob = null;
                     try {
@@ -734,7 +860,8 @@ export default function CameraCapture({
                 cropZoom = Math.max(1, zoomRef.current);
             }
             // Freeze the frame NOW (synchronous on the normal path).
-            const canvas = snapshotToCanvas(source, PHOTO_ASPECT_RATIO, PHOTO_CAPTURE_MAX_WIDTH, cropZoom);
+            // `null` aspect = keep the frame's own shape (what the viewfinder shows), never crop.
+            const canvas = snapshotToCanvas(source, null, PHOTO_CAPTURE_MAX_WIDTH, cropZoom);
             const lines = buildOverlayLayout({
                 date: shotAt,
                 lat,
@@ -774,7 +901,7 @@ export default function CameraCapture({
             toast.error('Could not capture that photo. Try again.');
         } finally {
             capturingRef.current = false;
-            if (nativeUltra) setIsCapturing(false);
+            if (nativeUltra || nativeShot) setIsCapturing(false);
         }
     }, [lcbId, sectionLabel, siteName, stage, branding, finishShot, updatePhotos]);
 
@@ -840,6 +967,20 @@ export default function CameraCapture({
     const mainCam = cameras.find((c) => c.role === 'main') || cameras.find((c) => c.facing === 'back');
     const frontCam = cameras.find((c) => c.role === 'front' || c.facing === 'front');
     const zoomPresets = (() => {
+        if (zoomCaps.native) {
+            const hasWide = zoomCaps.min < 0.95;
+            const list = [{
+                id: 'ultra',
+                lens: 'wide',
+                zoom: hasWide ? zoomCaps.min : 0.5,
+                label: hasWide ? formatZoomLabel(zoomCaps.min) : '0.5×',
+                disabled: !hasWide,
+            }, { id: '1x', lens: 'wide', zoom: 1, label: '1×' }];
+            [2, 4, 8].forEach((z) => {
+                if (zoomCaps.max >= z * 0.9) list.push({ id: `${z}x`, lens: 'wide', zoom: Math.min(z, zoomCaps.max), label: `${z}×` });
+            });
+            return list;
+        }
         const presets = [{
             id: 'ultra',
             lens: 'ultra',
@@ -892,6 +1033,10 @@ export default function CameraCapture({
 
     const applyZoomPreset = (preset) => {
         if (isCapturing) return;
+        if (zoomCaps.native) {
+            if (!preset.disabled && preset.zoom != null) commitZoom(preset.zoom);
+            return;
+        }
         if (preset.lens === 'ultra' || preset.id === 'ultra') {
             if (!ultraSupport?.available) return;
             pendingZoomRef.current = 0.5;
@@ -947,13 +1092,23 @@ export default function CameraCapture({
     };
 
     return (
-        <div className="fixed inset-0 z-[110] flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden overscroll-none bg-black landscape:flex-row">
-            <div ref={viewfinderRef} className="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden bg-black">
+        <div className={cn(
+            'fixed inset-0 z-[110] flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden overscroll-none landscape:flex-row',
+            nativeCam ? 'akk-native-cam-root bg-transparent' : 'bg-black'
+        )}>
+            <div ref={viewfinderRef} className={cn('relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden', nativeCam ? 'bg-transparent' : 'bg-black')}>
                 {/* Only this box is drawn — it is exactly the area the saved photo covers. */}
                 <div
                     ref={frameRef}
-                    className="absolute overflow-hidden bg-black ring-1 ring-white/40"
-                    style={{ left: frameBox.x, top: frameBox.y, width: frameBox.w, height: frameBox.h }}
+                    className={cn('absolute overflow-hidden ring-1 ring-white/40', nativeCam ? 'bg-transparent' : 'bg-black')}
+                    style={{
+                        left: frameBox.x,
+                        top: frameBox.y,
+                        width: frameBox.w,
+                        height: frameBox.h,
+                        // Native camera shows through this box; paint the letterbox around it black.
+                        ...(nativeCam ? { boxShadow: '0 0 0 100vmax #000' } : null),
+                    }}
                 >
                     <img
                         ref={(el) => {
@@ -963,13 +1118,16 @@ export default function CameraCapture({
                             }
                         }}
                         alt=""
-                        className={cn('absolute inset-0 h-full w-full object-cover', useNativePreview ? 'block' : 'hidden')}
+                        onLoad={(e) => {
+                            if (useNativePreviewRef.current) syncSourceAspect(e.currentTarget);
+                        }}
+                        className={cn('absolute inset-0 h-full w-full object-cover', useNativePreview && !nativeCam ? 'block' : 'hidden')}
                     />
                     <video
                         ref={videoRef}
                         className={cn(
                             'absolute inset-0 h-full w-full object-cover',
-                            useNativePreview && 'hidden'
+                            (useNativePreview || nativeCam) && 'hidden'
                         )}
                         style={
                             useNativePreview || zoomCaps.supported || lens === 'ultra' || zoom <= 1.001
@@ -1065,7 +1223,9 @@ export default function CameraCapture({
                             type="button"
                             onClick={async () => {
                                 const next = !flashOnRef.current;
-                                const ok = await setTorch(streamRef.current, next);
+                                const ok = nativeCam
+                                    ? await hubCameraSetTorch(next)
+                                    : await setTorch(streamRef.current, next);
                                 if (!ok) {
                                     toast.error('Flash is not available on this camera');
                                     setTorchSupported(false);
@@ -1181,7 +1341,7 @@ export default function CameraCapture({
                                         <Loader2 className="h-4 w-4 animate-spin text-white/70" />
                                     </span>
                                 ) : (
-                                    <img src={p.url} alt="" className="h-full w-full object-cover" />
+                                    <img src={p.url} alt="" className="h-full w-full object-contain" />
                                 )}
                                 <span className="absolute right-0.5 top-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white">
                                     <X className="h-3.5 w-3.5" />

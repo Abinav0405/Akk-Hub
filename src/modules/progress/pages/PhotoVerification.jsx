@@ -180,7 +180,7 @@ function ResultCard({ item }) {
             <div className="flex gap-3 p-3 sm:p-4">
                 <div className="relative h-[4.5rem] w-[6rem] shrink-0 overflow-hidden rounded-xl bg-white/80 ring-1 ring-black/5">
                     {item.previewUrl && item.status !== 'pending' ? (
-                        <img src={item.previewUrl} alt="" className="h-full w-full object-cover" loading="lazy" decoding="async" />
+                        <img src={item.previewUrl} alt="" className="h-full w-full object-contain" loading="lazy" decoding="async" />
                     ) : (
                         <div className="flex h-full items-center justify-center">
                             <ScanLine className="h-5 w-5 text-slate-400" />

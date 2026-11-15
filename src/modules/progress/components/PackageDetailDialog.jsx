@@ -283,7 +283,7 @@ export default function PackageDetailDialog({
         try {
             for (const file of accepted) {
                 const img = await loadImageFromFile(file);
-                const canvas = await captureFrameToCanvas(img, PHOTO_ASPECT_RATIO, PHOTO_CAPTURE_MAX_WIDTH, null, false);
+                const canvas = await captureFrameToCanvas(img, null, PHOTO_CAPTURE_MAX_WIDTH, null, false);
                 const verificationCode = generateVerificationCode();
                 const branding = await getCompanyBranding().catch(() => null);
                 drawVerificationMark(canvas.getContext('2d'), canvas.width, canvas.height, verificationCode, branding);
@@ -665,7 +665,7 @@ export default function PackageDetailDialog({
                                                                         src={urls[img.id]}
                                                                         alt=""
                                                                         draggable={false}
-                                                                        className="h-full w-full object-cover"
+                                                                        className="h-full w-full object-contain"
                                                                         loading="lazy"
                                                                         decoding="async"
                                                                         onError={() => refreshUrl(img)}

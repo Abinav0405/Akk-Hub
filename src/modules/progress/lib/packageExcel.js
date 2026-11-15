@@ -118,43 +118,34 @@ function loadHtmlImage(src) {
   });
 }
 
-/** Center-crop and resample so the JPEG's native size is exactly 7.37 × 5.56 cm at 96dpi. */
+/**
+ * Letterbox the WHOLE photo (nothing cropped) into a JPEG whose native size is
+ * exactly 7.37 × 5.56 cm at 96dpi. Portrait / 16:9 / square shots get white bars.
+ */
 async function fitExcelPhoto(src) {
   const img = await loadHtmlImage(src);
   const sourceW = img.naturalWidth || img.width;
   const sourceH = img.naturalHeight || img.height;
   if (!sourceW || !sourceH) return null;
 
-  const targetRatio = PHOTO_WIDTH_PX / PHOTO_HEIGHT_PX;
-  const sourceRatio = sourceW / sourceH;
-  let sx;
-  let sy;
-  let sw;
-  let sh;
-  if (sourceRatio > targetRatio) {
-    sh = sourceH;
-    sw = sh * targetRatio;
-    sx = (sourceW - sw) / 2;
-    sy = 0;
-  } else {
-    sw = sourceW;
-    sh = sw / targetRatio;
-    sx = 0;
-    sy = (sourceH - sh) / 2;
-  }
-
+  const fit = Math.min(PHOTO_WIDTH_PX / sourceW, PHOTO_HEIGHT_PX / sourceH);
   // Keep up to 3× the on-page pixels (never enlarging a smaller photo) so it stays sharp
   // when zoomed or printed; the DPI is raised to match so the size on the page is unchanged.
-  const density = Math.max(1, Math.min(PHOTO_DENSITY, sw / PHOTO_WIDTH_PX));
+  const density = Math.max(1, Math.min(PHOTO_DENSITY, 1 / fit));
   const outW = Math.round(PHOTO_WIDTH_PX * density);
   const outH = Math.round(PHOTO_HEIGHT_PX * density);
+  const scale = Math.min(outW / sourceW, outH / sourceH);
+  const dw = Math.max(1, Math.round(sourceW * scale));
+  const dh = Math.max(1, Math.round(sourceH * scale));
   const canvas = document.createElement('canvas');
   canvas.width = outW;
   canvas.height = outH;
   const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, outW, outH);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+  ctx.drawImage(img, Math.round((outW - dw) / 2), Math.round((outH - dh) / 2), dw, dh);
   return setJpegDpi(canvas.toDataURL('image/jpeg', 0.92), 96 * density);
 }
 

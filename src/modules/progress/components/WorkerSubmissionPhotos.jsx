@@ -194,7 +194,7 @@ function WorkerSubmissionPhotosInner({ packageId, canRemove, onChanged }) {
                                                 <img
                                                     src={urls[img.id]}
                                                     alt=""
-                                                    className="h-full w-full object-cover"
+                                                    className="h-full w-full object-contain"
                                                     loading="lazy"
                                                     decoding="async"
                                                     onError={() => refreshUrl(img)}

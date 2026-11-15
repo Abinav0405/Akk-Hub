@@ -69,7 +69,7 @@ function LightPreview({ title, pkg, thumbs, branding }) {
                                     alt=""
                                     loading="lazy"
                                     decoding="async"
-                                    className="h-full w-full object-cover"
+                                    className="h-full w-full object-contain"
                                 />
                             ) : null}
                         </div>
