@@ -14,6 +14,7 @@ import { reverseGeocode } from '@/modules/progress/lib/geocode';
 import { getPreciseFix, isBetterFix } from '@/core/preciseLocation';
 import { setStatusBarDark, setStatusBarLight } from '@/core/nativeBootstrap';
 import { pushNativeBackHandler } from '@/core/nativeBack';
+import { storageKey } from '@/core/storage';
 import {
     openCameraStream,
     attachStreamToVideo,
@@ -45,6 +46,32 @@ import {
 import './nativeCamera.css';
 
 const DIGITAL_ZOOM_MAX = 8;
+
+// Photo shapes the worker can pick (same set as the AKK Camera app). `value` is
+// width / height of the saved photo; null = the camera's whole frame, uncropped.
+const CAPTURE_RATIOS = [
+    { id: '4:3', value: 4 / 3, label: '4:3' },
+    { id: '16:9', value: 16 / 9, label: '16:9' },
+    { id: '1:1', value: 1, label: '1:1' },
+    { id: '3:4', value: 3 / 4, label: '3:4' },
+    { id: 'full', value: null, label: 'Full' },
+];
+const DEFAULT_RATIO_ID = '4:3';
+const RATIO_KEY = storageKey('progress', 'camera_ratio');
+
+function readSavedRatioId() {
+    try {
+        const saved = localStorage.getItem(RATIO_KEY);
+        if (CAPTURE_RATIOS.some((r) => r.id === saved)) return saved;
+    } catch {
+        /* storage blocked — use the default */
+    }
+    return DEFAULT_RATIO_ID;
+}
+
+function ratioById(id) {
+    return CAPTURE_RATIOS.find((r) => r.id === id) || CAPTURE_RATIOS[0];
+}
 
 /** Turn the camera's light on/off. True only if the camera reports it actually changed. */
 async function setTorch(stream, on) {
@@ -229,12 +256,29 @@ export default function CameraCapture({
         syncSourceAspect(useNativePreview ? nativeImgRef.current : videoRef.current);
     }, [useNativePreview, syncSourceAspect]);
 
-    // Fit a box of the camera's own shape inside the viewfinder area (letterboxed,
+    // Photo shape picked by the worker (remembered on this phone). The frame and the
+    // saved JPEG both use it; "Full" keeps the camera's own shape.
+    const [ratioId, setRatioId] = useState(readSavedRatioId);
+    const captureRatio = ratioById(ratioId).value;
+    const captureRatioRef = useRef(captureRatio);
+    captureRatioRef.current = captureRatio;
+    const cycleRatio = () => {
+        const idx = CAPTURE_RATIOS.findIndex((r) => r.id === ratioId);
+        const next = CAPTURE_RATIOS[(idx + 1) % CAPTURE_RATIOS.length];
+        setRatioId(next.id);
+        try {
+            localStorage.setItem(RATIO_KEY, next.id);
+        } catch {
+            /* not remembered — still applies this session */
+        }
+    };
+
+    // Fit a box of the chosen shape inside the viewfinder area (letterboxed,
     // centred). Re-measured on rotate / resize so it always matches the saved photo.
     useLayoutEffect(() => {
         const el = viewfinderRef.current;
         if (!el) return undefined;
-        const ratio = sourceAspect > 0 ? sourceAspect : PHOTO_ASPECT_RATIO;
+        const ratio = captureRatio || (sourceAspect > 0 ? sourceAspect : PHOTO_ASPECT_RATIO);
         const measure = () => {
             const aw = el.clientWidth;
             const ah = el.clientHeight;
@@ -261,7 +305,7 @@ export default function CameraCapture({
         const ro = new ResizeObserver(measure);
         ro.observe(el);
         return () => ro.disconnect();
-    }, [sourceAspect]);
+    }, [sourceAspect, captureRatio]);
 
     // Native camera: the full 4:3 sensor, upright with the screen.
     useEffect(() => {
@@ -860,8 +904,9 @@ export default function CameraCapture({
                 cropZoom = Math.max(1, zoomRef.current);
             }
             // Freeze the frame NOW (synchronous on the normal path).
-            // `null` aspect = keep the frame's own shape (what the viewfinder shows), never crop.
-            const canvas = snapshotToCanvas(source, null, PHOTO_CAPTURE_MAX_WIDTH, cropZoom);
+            // Centre-cropped to the picked shape — exactly what the frame shows.
+            // "Full" (null) keeps the camera's whole frame.
+            const canvas = snapshotToCanvas(source, captureRatioRef.current, PHOTO_CAPTURE_MAX_WIDTH, cropZoom);
             const lines = buildOverlayLayout({
                 date: shotAt,
                 lat,
@@ -1218,6 +1263,15 @@ export default function CameraCapture({
                     <div className="rounded-full bg-black/55 px-3 py-1.5 text-xs font-semibold text-white">
                         {photos.length}/{MAX_PHOTOS_PER_STAGE}
                     </div>
+                    <button
+                        type="button"
+                        onClick={cycleRatio}
+                        disabled={isCapturing}
+                        aria-label={`Photo shape ${ratioById(ratioId).label}. Tap to change.`}
+                        className="flex h-11 min-w-11 items-center justify-center rounded-full bg-black/55 px-2.5 text-xs font-semibold tabular-nums text-white disabled:opacity-40"
+                    >
+                        {ratioById(ratioId).label}
+                    </button>
                     {cameraReady && torchSupported && !useNativePreview ? (
                         <button
                             type="button"
