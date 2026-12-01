@@ -13,6 +13,7 @@ import { ModuleGate, RequireHubRole } from '@/app/guards';
 import { modulePage } from '@/app/modulePage';
 import { homePathFor, useIdentity } from '@/core/auth/identity';
 import { paths } from '@/app/paths';
+import { SHOW_SHIFT_HISTORY } from '@/app/features';
 import Home from '@/pages/Home';
 
 // The signed-in shell isn't needed on Home / sign-in, so it loads with the first portal screen.
@@ -45,7 +46,7 @@ const STAFF = ['manager', 'admin'];
 /** [path, Component, roles, module?] */
 const MODULE_ROUTES = [
     // Timesheet — employee
-    ['/timesheet/shifts', T('ShiftHistory'), ['worker']],
+    ...(SHOW_SHIFT_HISTORY ? [['/timesheet/shifts', T('ShiftHistory'), ['worker']]] : []),
     ['/timesheet/leave/history', T('LeaveHistory'), ['worker']],
     ['/timesheet/timesheets', T('WorkerTimesheets'), ['worker']],
     ['/timesheet/forms', T('WorkerSubmittedForms'), ['worker']],
@@ -110,7 +111,7 @@ function PublicScreen({ children }) {
 function TimesheetHistoryRedirect() {
     const identity = useIdentity();
     const to = ({
-        worker: paths.timesheet.shifts,
+        worker: SHOW_SHIFT_HISTORY ? paths.timesheet.shifts : paths.hubs.worker,
         supervisor: paths.timesheet.siteShifts,
         manager: paths.timesheet.manage,
         admin: paths.timesheet.admin,
@@ -163,6 +164,8 @@ export default function AppRoutes() {
                     <Route path="/account" element={<RequireHubRole roles={ALL}><Account /></RequireHubRole>} />
                     <Route path="/notifications" element={<RequireHubRole roles={ALL}><Misc.Notifications /></RequireHubRole>} />
                     <Route path="/connect/:module" element={<RequireHubRole roles={ALL}><Misc.ConnectPage /></RequireHubRole>} />
+                    {/* Shift history is switched off for now (app/features.js) — old links land on the home. */}
+                    {!SHOW_SHIFT_HISTORY && <Route path="/timesheet/shifts" element={<Navigate to="/me" replace />} />}
                     <Route path="/timesheet/leave" element={<Navigate to="/timesheet/leave/history" replace />} />
                     {/* Orphan worker History.jsx — role-aware redirect (legacy never routed this page). */}
                     <Route path="/timesheet/history" element={<RequireHubRole roles={ALL}><TimesheetHistoryRedirect /></RequireHubRole>} />

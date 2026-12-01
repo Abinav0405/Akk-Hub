@@ -1,12 +1,13 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Loader2, Printer, Images, Check, ThumbsDown, Trash2, Sheet, Files, ShieldCheck, FileDown, Undo2, FileText, CalendarDays, MapPin, UserRound, BadgeCheck, XCircle, LayoutGrid, List as ListIcon, Users } from 'lucide-react';
+import { Loader2, Plus, Printer, Images, Check, ThumbsDown, Trash2, Sheet, Files, ShieldCheck, FileDown, Undo2, FileText, CalendarDays, MapPin, UserRound, BadgeCheck, XCircle, LayoutGrid, List as ListIcon, Users } from 'lucide-react';
 import { Card } from '@/ui/card';
 import { Button } from '@/ui/button';
 import PackageDetailDialog from '@/modules/progress/components/PackageDetailDialog';
 import MoreMenu from '@/modules/progress/components/MoreMenu';
 import DeclineReasonDialog from '@/modules/progress/components/DeclineReasonDialog';
+import NewPackageDialog from '@/modules/progress/components/NewPackageDialog';
 import PackageProgressBar from '@/modules/progress/components/PackageProgressBar';
 import SearchField, { matchesQuery } from '@/modules/progress/components/SearchField';
 import StaffPanelIntro from '@/modules/progress/components/StaffPanelIntro';
@@ -210,7 +211,7 @@ const PackageCard = memo(function PackageCard({
                 <p className="flex min-w-0 items-center gap-1.5">
                     <UserRound className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
                     <span className="truncate">
-                        <span className="font-medium text-slate-700">{pkg.worker?.display_name || 'Deleted employee/technician'}</span>
+                        <span className="font-medium text-slate-700">{pkg.worker?.display_name || 'No employee'}</span>
                         {pkg.worker?.employee_code ? ` · ${pkg.worker.employee_code}` : ''}
                     </span>
                 </p>
@@ -360,7 +361,7 @@ const PackageCard = memo(function PackageCard({
 
 /** Employee filter key: the worker id; a deleted worker falls under their name. */
 function workerKey(p) {
-    return p.worker?.id || `name:${p.worker?.display_name || 'Deleted employee/technician'}`;
+    return p.worker?.id || `name:${p.worker?.display_name || 'No employee'}`;
 }
 
 function initials(name) {
@@ -404,7 +405,7 @@ const PackageRow = memo(function PackageRow({
 }) {
     const siteName = pkg.site?.name || pkg.site_name || 'Deleted site';
     const title = packageTitle(pkg) || siteName;
-    const workerName = pkg.worker?.display_name || 'Deleted employee/technician';
+    const workerName = pkg.worker?.display_name || 'No employee';
     const status = pkg.approval_status || 'pending';
     const exported = Boolean(pkg.exported_by_name);
     const selectable = canSend && status === 'approved';
@@ -607,6 +608,10 @@ export default function PackageReviewBoard({ role }) {
     const [clientDialog, setClientDialog] = useState(null); // 'send' | 'change'
     const [recipients, setRecipients] = useState(() => new Map()); // packageId → chosen clients (missing = everyone)
     const queueBusy = sending || unsending;
+    // Admin and Manager can start a package themselves; it opens for photos once the board has it.
+    const canCreate = isAdmin || asManager;
+    const [creating, setCreating] = useState(false);
+    const [openAfterCreate, setOpenAfterCreate] = useState(null);
 
     const refresh = useCallback(() => {
         const loader = isExporter ? listApprovedPackages : listAllPackages;
@@ -649,10 +654,26 @@ export default function PackageReviewBoard({ role }) {
     // dialog is open so it doesn't yank the board out from under an edit.
     useHeartbeat({
         intervalMs: 5000,
-        paused: !!selected || !!printing || !!exporting || multiExport || !!summaryExport || !!declining || !!deletingId || queueBusy,
+        paused: !!selected || !!printing || !!exporting || multiExport || !!summaryExport || !!declining || !!deletingId || queueBusy || creating,
         queryFn: isExporter ? getExporterPackagesHeadTimestamp : getPackagesHeadTimestamp,
         onChange: refresh,
     });
+
+    useEffect(() => {
+        if (!openAfterCreate || !packages) return;
+        const pkg = packages.find((p) => String(p.id) === String(openAfterCreate));
+        if (pkg) {
+            setSelected(pkg);
+            setOpenAfterCreate(null);
+        }
+    }, [openAfterCreate, packages]);
+
+    const handleCreated = useCallback((id) => {
+        setCreating(false);
+        setFilter('all');
+        setOpenAfterCreate(id);
+        refresh();
+    }, [refresh]);
 
     const handleApprove = useCallback(async (pkg) => {
         setApprovingId(pkg.id);
@@ -758,7 +779,7 @@ export default function PackageReviewBoard({ role }) {
             if (siteFilter !== 'all' && siteKey(p) !== siteFilter) return;
             if (monthFilter !== 'all' && monthKey(p) !== monthFilter) return;
             const key = workerKey(p);
-            const entry = seen.get(key) || { key, name: p.worker?.display_name || 'Deleted employee/technician', count: 0 };
+            const entry = seen.get(key) || { key, name: p.worker?.display_name || 'No employee', count: 0 };
             entry.count += 1;
             seen.set(key, entry);
         });
@@ -1019,6 +1040,18 @@ export default function PackageReviewBoard({ role }) {
                     description="Review photo packages from site, approve them and send to export."
                     actions={
                         <>
+                            {canCreate ? (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant={canSend ? 'outline' : 'default'}
+                                    className={cn('h-10 min-h-0', native && 'min-h-11')}
+                                    onClick={() => setCreating(true)}
+                                >
+                                    <Plus className="mr-1.5 h-4 w-4" />
+                                    New package
+                                </Button>
+                            ) : null}
                             <div className="relative">
                                 <Button
                                     type="button"
@@ -1398,6 +1431,10 @@ export default function PackageReviewBoard({ role }) {
                     onClose={() => setClientDialog(null)}
                 />
             ) : null}
+
+            {creating && (
+                <NewPackageDialog sites={sites} onClose={() => setCreating(false)} onCreated={handleCreated} />
+            )}
 
             {selected && (
                 <PackageDetailDialog

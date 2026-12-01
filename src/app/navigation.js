@@ -41,6 +41,7 @@ import {
 import { paths } from '@/app/paths';
 import { UNIFIED } from '@/core/supabase';
 import { sectionHref } from '@/app/useHubSection';
+import { SHOW_SHIFT_HISTORY } from '@/app/features';
 
 /** A link to one section of a dashboard. */
 function sec(path, section, sectionDefault = false) {
@@ -92,7 +93,7 @@ export const NAV = {
                 items: [
                     ...(UNIFIED ? [{ id: 'deploy', label: 'My deployment', icon: CalendarRange, to: paths.deployment.mine }] : []),
                     ...(UNIFIED ? [{ id: 'myinfo', label: 'My information', icon: IdCard, to: paths.myInfo }] : []),
-                    { id: 'shifts', label: 'My shifts', labelKey: 'hub.nav.myShifts', icon: History, to: paths.timesheet.shifts },
+                    ...(SHOW_SHIFT_HISTORY ? [{ id: 'shifts', label: 'My shifts', labelKey: 'hub.nav.myShifts', icon: History, to: paths.timesheet.shifts }] : []),
                     { id: 'leave', label: 'Leave', labelKey: 'hub.nav.leave', icon: CalendarDays, to: paths.timesheet.leaveHistory },
                     { id: 'timesheets', label: 'Timesheets', labelKey: 'hub.nav.timesheets', icon: FileSpreadsheet, to: paths.timesheet.timesheets },
                 ],

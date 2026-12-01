@@ -24,6 +24,27 @@ async function invalidatePackageArtifact(packageId) {
   }
 }
 
+/**
+ * Manager or Admin creates a package (no employee attached). It lands on the board as Pending;
+ * photos are added from the package dialog. Returns the new package id.
+ */
+export async function createStaffPackage({ siteId, lcbId, packageDate, description = '' }) {
+  const { data, error } = await supabaseProgress.rpc('staff_create_package', {
+    p_site_id: siteId,
+    p_lcb_id: lcbId ?? '',
+    p_package_date: packageDate,
+    p_description: description ?? '',
+    p_manager_token: managerToken(),
+  });
+  if (error) {
+    if (isMissingRpcError(error)) {
+      throw new Error('Apply migration 110_staff_create_package.sql in the Supabase SQL editor to create packages.');
+    }
+    throw error;
+  }
+  return data;
+}
+
 export async function listAllPackages() {
   const { data, error } = await supabaseProgress.rpc('staff_list_packages', { p_manager_token: managerToken() });
   if (error) {

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { paths } from '@/app/paths';
 import { sectionHref } from '@/app/useHubSection';
+import { SHOW_SHIFT_HISTORY } from '@/app/features';
 
 export const HOME_TILES = {
     worker: [
@@ -28,7 +29,7 @@ export const HOME_TILES = {
         { icon: PackagePlus, tone: 'materials', title: 'Materials', titleKey: 'hub.tile.materials', hint: 'Take or return', hintKey: 'hub.tile.materialsHint', to: paths.materials.request },
         { icon: Camera, tone: 'progress', title: 'Site photos', titleKey: 'hub.tile.sitePhotos', hint: 'Before · during · after', hintKey: 'hub.tile.sitePhotosHint', to: paths.progress.submit },
         { icon: CalendarDays, tone: 'timesheet', title: 'Leave', titleKey: 'hub.tile.leave', hint: 'Requests & balance', hintKey: 'hub.tile.leaveHint', to: paths.timesheet.leaveHistory },
-        { icon: History, tone: 'timesheet', title: 'My shifts', titleKey: 'hub.tile.myShifts', hint: 'Hours & breaks', hintKey: 'hub.tile.myShiftsHint', to: paths.timesheet.shifts },
+        ...(SHOW_SHIFT_HISTORY ? [{ icon: History, tone: 'timesheet', title: 'My shifts', titleKey: 'hub.tile.myShifts', hint: 'Hours & breaks', hintKey: 'hub.tile.myShiftsHint', to: paths.timesheet.shifts }] : []),
         { icon: Wallet, tone: 'timesheet', title: 'Payslips', titleKey: 'hub.tile.payslips', hint: 'Monthly pay', hintKey: 'hub.tile.payslipsHint', to: paths.timesheet.payslips },
         { icon: Boxes, tone: 'materials', title: 'My requests', titleKey: 'hub.tile.myRequests', hint: 'Status & returns', hintKey: 'hub.tile.myRequestsHint', to: paths.materials.history },
         { icon: ClipboardCheck, tone: 'progress', title: 'My submissions', titleKey: 'hub.tile.mySubmissions', hint: 'Approved / declined', hintKey: 'hub.tile.mySubmissionsHint', to: paths.progress.submissions },

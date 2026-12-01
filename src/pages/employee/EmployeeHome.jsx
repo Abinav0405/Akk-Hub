@@ -52,6 +52,7 @@ import {
     ShiftCard,
 } from '@/modules/timesheet/components/worker/WorkerHome';
 import { disableBiometricLogin, getBiometricPrefs } from '@/core/auth/biometric';
+import { SHOW_SHIFT_HISTORY } from '@/app/features';
 import { endLoginCurtain, isLoginCurtainOpen } from '@/core/auth/loginCurtain';
 import { formatTime, formatDate, calculateShiftHours, getAutoBreaksToCreate, toSingaporeDateStr, parseDateOnly, getTodaySingapore } from '@/modules/timesheet/lib/timeUtils';
 import {
@@ -340,7 +341,7 @@ export default function EmployeeHome() {
                 target: '[data-tour="worker-leave"]',
                 content: 'Leave request opens the form to apply for leave with dates and a reason.',
             },
-            {
+            SHOW_SHIFT_HISTORY && {
                 target: '[data-tour="worker-shift-history"]',
                 content: 'Shift history lists your approved, pending, and past shifts.',
             },
@@ -365,7 +366,7 @@ export default function EmployeeHome() {
                 },
             );
         }
-        return steps;
+        return steps.filter(Boolean);
     }, [workerInCompany]);
 
     // Kick out workers no longer in company (e.g. was logged in when admin marked them)
@@ -1533,6 +1534,8 @@ export default function EmployeeHome() {
     const canClockOut = currentShift && currentShift.entry_time && !currentShift.has_left;
     const hasActiveShift = Boolean(canClockOut);
     const onBreak = shiftStatus.status === 'on_lunch';
+    // Finished shifts (today or earlier) are hidden from the home card for now (app/features.js).
+    const hideDoneShift = !SHOW_SHIFT_HISTORY && shiftStatus.status === 'completed';
     const canClockIn = !hasActiveShift;
     const incompleteForms = feedbackFormsQuery.data?.incomplete || [];
 
@@ -2008,7 +2011,7 @@ export default function EmployeeHome() {
             tone: 'timesheet',
             items: [
                 { id: 'leave', icon: FileText, label: t('worker.leaveRequest'), onClick: () => setShowLeaveRequestDialog(true), tour: 'worker-leave' },
-                { id: 'shift-history', icon: History, label: t('worker.shiftHistory'), to: '/timesheet/shifts', tour: 'worker-shift-history' },
+                SHOW_SHIFT_HISTORY && { id: 'shift-history', icon: History, label: t('worker.shiftHistory'), to: '/timesheet/shifts', tour: 'worker-shift-history' },
                 {
                     id: 'leave-history',
                     icon: Calendar,
@@ -2204,15 +2207,15 @@ export default function EmployeeHome() {
                             <div className="wh-home-main">
                             <ShiftCard
                                 tour="worker-status"
-                                state={nativeShiftLoading ? 'loading' : shiftStatus.status}
-                                shift={currentShift}
-                                breaks={shiftBreaks}
-                                totalBreakMinutes={totalBreakTime}
+                                state={nativeShiftLoading ? 'loading' : hideDoneShift ? 'not_started' : shiftStatus.status}
+                                shift={hideDoneShift ? null : currentShift}
+                                breaks={hideDoneShift ? [] : shiftBreaks}
+                                totalBreakMinutes={hideDoneShift ? 0 : totalBreakTime}
                                 siteName={
-                                    currentShift?.sites?.site_name ||
+                                    (!hideDoneShift && currentShift?.sites?.site_name) ||
                                     (hasActiveShift ? tt('worker.onSite', 'On site') : tt('worker.noSiteYet', 'No site yet'))
                                 }
-                                extra={currentShift?.has_left ? <ShiftApprovalStatusBadge shift={currentShift} /> : null}
+                                extra={currentShift?.has_left && !hideDoneShift ? <ShiftApprovalStatusBadge shift={currentShift} /> : null}
                                 copy={{
                                     notClockedIn: tt('worker.notClockedIn', 'Not clocked in'),
                                     onShift: tt('worker.onShift', 'On shift'),

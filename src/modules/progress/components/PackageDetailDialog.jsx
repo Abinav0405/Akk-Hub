@@ -530,7 +530,7 @@ export default function PackageDetailDialog({
                                     <DetailItem label="Employee / technician">
                                         <span className="inline-flex items-center gap-1">
                                             <UserRound className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                                            {pkg.worker?.display_name || 'Deleted employee/technician'}
+                                            {pkg.worker?.display_name || 'No employee'}
                                             {pkg.worker?.employee_code ? <span className="text-muted-foreground"> · {pkg.worker.employee_code}</span> : null}
                                         </span>
                                     </DetailItem>
