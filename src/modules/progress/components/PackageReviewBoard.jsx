@@ -63,23 +63,23 @@ const STAFF_FILTERS = [
 const ADMIN_FILTERS = STAFF_FILTERS;
 
 /**
- * Clients only receive finished packages: Completion photos, or both Before and After.
- * Same rule as the database (_pkg_send_core / client lists), which skips anything else.
+ * Clients receive any package that has at least one photo.
+ * Same rule as the database (migration 112).
  */
 function hasClientPhotos(pkg) {
-    return Boolean(pkg?.has_completion || (pkg?.has_before && pkg?.has_after));
+    return Boolean(pkg?.has_completion || pkg?.has_before || pkg?.has_during || pkg?.has_after);
 }
 
 function isSendableToExport(pkg) {
     return pkg?.approval_status === 'approved' && !pkg?.sent_to_export && hasClientPhotos(pkg);
 }
 
-/** Approved, not sent, but missing the photos a client needs. */
+/** Approved, not sent, but with no photos at all. */
 function isMissingClientPhotos(pkg) {
     return pkg?.approval_status === 'approved' && !pkg?.sent_to_export && !hasClientPhotos(pkg);
 }
 
-const MISSING_PHOTOS_HINT = 'Add Completion photos, or both Before and After photos, then send.';
+const MISSING_PHOTOS_HINT = 'Add at least one photo, then send.';
 
 function isUnsendableFromExport(pkg) {
     return pkg?.approval_status === 'approved' && pkg?.sent_to_export;
@@ -949,8 +949,8 @@ export default function PackageReviewBoard({ role }) {
             if (selectedMissingPhotos.length) {
                 toast.error(
                     selectedMissingPhotos.length === 1
-                        ? `${packageHeading(selectedMissingPhotos[0])} has no photos a client can see yet. ${MISSING_PHOTOS_HINT}`
-                        : `These ${selectedMissingPhotos.length} packages have no photos a client can see yet. ${MISSING_PHOTOS_HINT}`
+                        ? `${packageHeading(selectedMissingPhotos[0])} has no photos yet. ${MISSING_PHOTOS_HINT}`
+                        : `These ${selectedMissingPhotos.length} packages have no photos yet. ${MISSING_PHOTOS_HINT}`
                 );
             } else {
                 toast.error('Select at least one approved package that has not been sent');
