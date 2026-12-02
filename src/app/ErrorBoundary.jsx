@@ -1,9 +1,30 @@
 import { Component } from 'react';
 import { TriangleAlert } from 'lucide-react';
 
+const RELOAD_KEY = 'akk.hub.chunkReload';
+/** At most one automatic reload per minute, so a file that is really gone can't loop. */
+const RELOAD_GAP_MS = 60_000;
+
+/**
+ * A screen's file failed to load (usually a new version was deployed while this tab was open).
+ * The server answers a missing file with the web page, which the browser may cache under the
+ * script's address, so fetch it again past the cache before reloading.
+ */
+async function reloadForStaleFile(message) {
+    try {
+        if (Date.now() - Number(sessionStorage.getItem(RELOAD_KEY) || 0) < RELOAD_GAP_MS) return;
+        sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+    } catch {
+        return;
+    }
+    const url = message.match(/https?:\/\/\S+\.(?:js|css)/)?.[0];
+    if (url) await fetch(url, { cache: 'reload' }).catch(() => {});
+    window.location.reload();
+}
+
 /**
  * Keeps one broken screen from blanking the whole app. Shows what failed and a reload button;
- * a stale lazy chunk after a deploy is retried once with a full reload.
+ * a stale lazy chunk after a deploy is retried with a full reload.
  */
 export default class ErrorBoundary extends Component {
     constructor(props) {
@@ -18,15 +39,8 @@ export default class ErrorBoundary extends Component {
     componentDidCatch(error, info) {
         console.error(`[ErrorBoundary${this.props.label ? `:${this.props.label}` : ''}]`, error, info?.componentStack);
         const msg = String(error?.message || '');
-        if (/Failed to fetch dynamically imported module|Importing a module script failed/i.test(msg)) {
-            try {
-                if (!sessionStorage.getItem('akk.hub.chunkReload')) {
-                    sessionStorage.setItem('akk.hub.chunkReload', '1');
-                    window.location.reload();
-                }
-            } catch {
-                /* ignore */
-            }
+        if (/Failed to fetch dynamically imported module|Importing a module script failed|Unable to preload CSS/i.test(msg)) {
+            void reloadForStaleFile(msg);
         }
     }
 
