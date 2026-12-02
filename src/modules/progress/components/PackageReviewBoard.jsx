@@ -62,9 +62,24 @@ const STAFF_FILTERS = [
 
 const ADMIN_FILTERS = STAFF_FILTERS;
 
-function isSendableToExport(pkg) {
-    return pkg?.approval_status === 'approved' && !pkg?.sent_to_export;
+/**
+ * Clients only receive finished packages: Completion photos, or both Before and After.
+ * Same rule as the database (_pkg_send_core / client lists), which skips anything else.
+ */
+function hasClientPhotos(pkg) {
+    return Boolean(pkg?.has_completion || (pkg?.has_before && pkg?.has_after));
 }
+
+function isSendableToExport(pkg) {
+    return pkg?.approval_status === 'approved' && !pkg?.sent_to_export && hasClientPhotos(pkg);
+}
+
+/** Approved, not sent, but missing the photos a client needs. */
+function isMissingClientPhotos(pkg) {
+    return pkg?.approval_status === 'approved' && !pkg?.sent_to_export && !hasClientPhotos(pkg);
+}
+
+const MISSING_PHOTOS_HINT = 'Add Completion photos, or both Before and After photos, then send.';
 
 function isUnsendableFromExport(pkg) {
     return pkg?.approval_status === 'approved' && pkg?.sent_to_export;
@@ -182,8 +197,13 @@ const PackageCard = memo(function PackageCard({
                         ) : null}
                     </span>
                 ) : (
-                    <span className={cn('shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize', STATUS_BADGE[pkg.approval_status])}>
-                        {pkg.approval_status}
+                    <span className="flex shrink-0 flex-col items-end">
+                        <span className={cn('rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize', STATUS_BADGE[pkg.approval_status])}>
+                            {pkg.approval_status}
+                        </span>
+                        {isMissingClientPhotos(pkg) ? (
+                            <span className="mt-0.5 text-[10px] text-red-700" title={MISSING_PHOTOS_HINT}>Needs photos to send</span>
+                        ) : null}
                     </span>
                 )}
             </div>
@@ -535,6 +555,11 @@ const PackageRow = memo(function PackageRow({
                             <span className={cn('inline-block rounded-full px-2 py-0.5 text-xs font-semibold', pkg.sent_to_export ? 'bg-slate-100 text-slate-800' : 'bg-amber-50 text-amber-800')}>
                                 {pkg.sent_to_export ? 'Sent to export' : 'Not sent'}
                             </span>
+                            {!pkg.sent_to_export && !hasClientPhotos(pkg) ? (
+                                <p className="mt-1 text-[11px] leading-tight text-red-700" title={MISSING_PHOTOS_HINT}>
+                                    Needs photos to send
+                                </p>
+                            ) : null}
                             {canSend && pkg.sent_to_export ? (
                                 <p className="mt-1 flex items-center gap-1 text-[11px] leading-tight text-muted-foreground" title="Clients who can see this package">
                                     <Users className="h-3 w-3 shrink-0" aria-hidden />
@@ -831,7 +856,7 @@ export default function PackageReviewBoard({ role }) {
                 if (filter === 'not_exported') return !p.exported_by_name;
                 return true;
             }
-            if (filter === 'not_sent') return isSendableToExport(p);
+            if (filter === 'not_sent') return p.approval_status === 'approved' && !p.sent_to_export;
             if (filter === 'sent_to_export') return p.approval_status === 'approved' && p.sent_to_export;
             return p.approval_status === filter;
         });
@@ -917,10 +942,25 @@ export default function PackageReviewBoard({ role }) {
         setSelectedIds(new Set(selectableVisible.map((p) => p.id)));
     };
 
+    const selectedMissingPhotos = filtered.filter((p) => selectedIds.has(p.id) && isMissingClientPhotos(p));
+
     const handleSendSelected = () => {
         if (!selectedSendableIds.length) {
-            toast.error('Select at least one approved package that has not been sent');
+            if (selectedMissingPhotos.length) {
+                toast.error(
+                    selectedMissingPhotos.length === 1
+                        ? `${packageHeading(selectedMissingPhotos[0])} has no photos a client can see yet. ${MISSING_PHOTOS_HINT}`
+                        : `These ${selectedMissingPhotos.length} packages have no photos a client can see yet. ${MISSING_PHOTOS_HINT}`
+                );
+            } else {
+                toast.error('Select at least one approved package that has not been sent');
+            }
             return;
+        }
+        if (selectedMissingPhotos.length) {
+            toast.warning(
+                `${selectedMissingPhotos.length} selected package${selectedMissingPhotos.length === 1 ? ' is' : 's are'} missing photos and will not be sent. ${MISSING_PHOTOS_HINT}`
+            );
         }
         setClientDialog('send');
     };
@@ -1070,7 +1110,7 @@ export default function PackageReviewBoard({ role }) {
                                     type="button"
                                     size="sm"
                                     className={cn('h-10 min-h-0', native && 'min-h-11')}
-                                    disabled={queueBusy || selectedSendableIds.length === 0}
+                                    disabled={queueBusy || (selectedSendableIds.length === 0 && selectedMissingPhotos.length === 0)}
                                     onClick={handleSendSelected}
                                 >
                                     {sending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <FileDown className="mr-1.5 h-4 w-4" />}
@@ -1275,7 +1315,7 @@ export default function PackageReviewBoard({ role }) {
                         <Button
                             type="button"
                             className={cn('w-full sm:w-auto', native && 'min-h-11')}
-                            disabled={queueBusy || selectedSendableIds.length === 0}
+                            disabled={queueBusy || (selectedSendableIds.length === 0 && selectedMissingPhotos.length === 0)}
                             onClick={handleSendSelected}
                         >
                             {sending ? (
