@@ -475,7 +475,37 @@ function claimCertifiedEntries(claim) {
       claim_no: claim.claim_no,
       original: roundMoney(j.total),
       certified: roundMoney(j.certified_amount),
+      reincluded_from: j.reincluded_from || null,
     }]);
+}
+
+/**
+ * One JSR can be on several claims when a short-certified balance was reincluded. Combine them:
+ * original = what the first claim claimed, certified = the sum certified across those claims.
+ */
+function mergeCertifiedEntries(entries) {
+  const groups = new Map();
+  for (const [id, e] of entries) {
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(e);
+  }
+  const out = new Map();
+  for (const [id, list] of groups) {
+    if (list.length === 1) {
+      const { reincluded_from: _r, ...one } = list[0];
+      out.set(id, one);
+      continue;
+    }
+    const base = list.find((e) => !e.reincluded_from) || list[0];
+    const rest = list.filter((e) => e !== base);
+    out.set(id, {
+      claim_id: rest[rest.length - 1].claim_id,
+      claim_no: [base, ...rest].map((e) => e.claim_no).filter(Boolean).join(' + '),
+      original: base.original,
+      certified: roundMoney(list.reduce((sum, e) => sum + (Number(e.certified) || 0), 0)),
+    });
+  }
+  return out;
 }
 
 /**
@@ -491,14 +521,28 @@ export async function listClaimCertifiedPrices() {
   }
   const certified = claims.filter((c) => CLAIM_PAYMENT_CERT_STATUSES.includes(c.status));
   const details = await runPool(certified, 4, (c) => getClaim(c.id).catch(() => null));
-  return new Map(details.flatMap(claimCertifiedEntries));
+  // Oldest claim first, so a reincluded JSR's claim numbers read in order.
+  details.sort((a, b) => String(a?.created_at || '').localeCompare(String(b?.created_at || '')));
+  return mergeCertifiedEntries(details.flatMap(claimCertifiedEntries));
 }
 
-/** The payment-cert price for one JSR, or null while its claim has no payment cert yet. */
+/**
+ * The payment-cert price for one JSR, or null while its claim has no payment cert yet. Follows a
+ * reincluded line back to the claims before it, so the figure covers every claim the JSR was on.
+ */
 export async function getClaimCertifiedPrice(jsr) {
   if (!jsr?.id || !jsr.claim_id) return null;
-  const claim = await getClaim(jsr.claim_id).catch(() => null);
-  return new Map(claimCertifiedEntries(claim)).get(jsr.id) || null;
+  const entries = [];
+  const seen = new Set();
+  let claimId = jsr.claim_id;
+  while (claimId && !seen.has(claimId) && seen.size < 20) {
+    seen.add(claimId);
+    const claim = await getClaim(claimId).catch(() => null);
+    if (!claim) break;
+    entries.unshift(...claimCertifiedEntries(claim).filter(([id]) => id === jsr.id));
+    claimId = (claim.jsrs || []).find((j) => j.id === jsr.id)?.reincluded_from || null;
+  }
+  return mergeCertifiedEntries(entries).get(jsr.id) || null;
 }
 
 /**
@@ -520,12 +564,17 @@ export async function setClaimSignoff(claimId, signoff) {
   }
 }
 
-export async function listClaimJsrs(contractId) {
+/**
+ * JSRs of a contract for the claim editor. `claimId` is the claim being edited (null for a new one):
+ * its own JSRs come back selectable. Rows with `reinclude` were on an earlier claim; when its payment
+ * cert came in short they are selectable again and `total` is the balance (claimed − certified).
+ */
+export async function listClaimJsrs(contractId, claimId = null) {
   if (!contractId) return [];
   return (
     (await rpc(
       'staff_list_claim_jsrs',
-      { p_contract_id: contractId, p_manager_token: managerToken() },
+      { p_contract_id: contractId, p_manager_token: managerToken(), p_claim_id: claimId || null },
       'Could not load JSRs for this contract'
     )) || []
   );

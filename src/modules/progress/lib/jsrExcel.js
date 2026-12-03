@@ -318,9 +318,10 @@ export async function downloadClaimExcel(cl, nestedJsrs = []) {
   row = addNote(sch, row - 1, [ct.description, `PC No.: ${cl.pc_no ?? '—'}`].filter(Boolean).join('\n'), schCols.length);
   const scheduleRows = jsrs.map((r, i) => {
     const shown = Number(claimLineAmount(r, decided)) || 0;
+    const ref = r.reincluded_from_no ? `${r.jsr_no}\nBalance reincluded from ${r.reincluded_from_no}` : r.jsr_no;
     return decided
-      ? [i + 1, r.wo_ref || '—', r.jsr_no, Number(r.total) || 0, shown, round2(shown - (Number(r.total) || 0))]
-      : [i + 1, r.wo_ref || '—', r.jsr_no, shown];
+      ? [i + 1, r.wo_ref || '—', ref, Number(r.total) || 0, shown, round2(shown - (Number(r.total) || 0))]
+      : [i + 1, r.wo_ref || '—', ref, shown];
   });
   row = addTable(sch, row,
     decided

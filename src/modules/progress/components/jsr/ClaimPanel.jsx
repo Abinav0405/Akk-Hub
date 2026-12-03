@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import SearchField, { matchesQuery } from '@/modules/progress/components/SearchField';
 import { formatDate, todayIso } from '@/modules/progress/lib/dates';
 import {
+  CLAIM_PAYMENT_CERT_STATUSES,
   commercialWorkflow,
   deleteClaim,
   getClaim,
@@ -285,7 +286,12 @@ export default function ClaimPanel({ role, lookups, perms = {}, seedJsrId = null
                 <TableBody>
                   {(detail.jsrs || []).map((j) => (
                     <TableRow key={j.id}>
-                      <TableCell>{j.jsr_no}</TableCell>
+                      <TableCell>
+                        {j.jsr_no}
+                        {j.reincluded_from_no ? (
+                          <div className="text-xs text-sky-800">Balance reincluded from {j.reincluded_from_no}</div>
+                        ) : null}
+                      </TableCell>
                       <TableCell>{j.wo_ref || '—'}</TableCell>
                       <TableCell>{j.site_name}</TableCell>
                       <TableCell><CertifiedMoney submitted={j.total} certified={j.certified_amount} /></TableCell>
@@ -403,6 +409,18 @@ export default function ClaimPanel({ role, lookups, perms = {}, seedJsrId = null
   );
 }
 
+/** Why a JSR can't go on this claim (see staff_list_claim_jsrs / _jsr_claim_line). */
+function lockedReason(j) {
+  const where = `${j.claim_no || j.reinclude_from_no || 'another claim'}${j.claimed_month ? ` (${j.claimed_month})` : ''}`;
+  if (!j.reinclude) return `Already claimed in ${where}`;
+  // Its latest claim is still in progress, or it is the source and a newer claim holds it.
+  if (j.claim_no && j.reinclude_from_no && j.claim_no !== j.reinclude_from_no) return `Already claimed in ${where}`;
+  if (j.prev_certified == null || !CLAIM_PAYMENT_CERT_STATUSES.includes(j.reinclude_from_status)) {
+    return `Claimed in ${where}. It can be reincluded once that claim's payment cert shows a shortfall.`;
+  }
+  return `Fully certified in ${where}`;
+}
+
 function ClaimEditor({ lookups, draft, setDraft, editId, onCancel, onSaved, canSubmit, canSaveDraft }) {
   const [jsrs, setJsrs] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -411,8 +429,8 @@ function ClaimEditor({ lookups, draft, setDraft, editId, onCancel, onSaved, canS
 
   useEffect(() => {
     if (!draft.contract_id) { setJsrs([]); return; }
-    listClaimJsrs(draft.contract_id).then(setJsrs).catch(() => setJsrs([]));
-  }, [draft.contract_id]);
+    listClaimJsrs(draft.contract_id, editId).then(setJsrs).catch(() => setJsrs([]));
+  }, [draft.contract_id, editId]);
 
   const onThisClaim = (j) => Boolean(editId && draft.jsr_ids.includes(j.id));
   const selectable = jsrs.filter((j) => j.selectable || onThisClaim(j));
@@ -462,7 +480,9 @@ function ClaimEditor({ lookups, draft, setDraft, editId, onCancel, onSaved, canS
     <div className="space-y-4">
       <div>
         <h2 className="text-lg font-semibold">{editId ? 'Edit monthly progress claim' : 'New monthly progress claim'}</h2>
-        <p className="text-sm text-muted-foreground">One claim per contract and month. JSRs already claimed are locked.</p>
+        <p className="text-sm text-muted-foreground">
+          One claim per contract and month. JSRs already claimed are locked. If a payment cert approved less than was claimed, the JSR can be reincluded for the balance.
+        </p>
       </div>
       <Card className="grid gap-3 p-4 sm:grid-cols-2">
         <div>
@@ -523,10 +543,27 @@ function ClaimEditor({ lookups, draft, setDraft, editId, onCancel, onSaved, canS
                     }))}
                   />
                 </TableCell>
-                <TableCell className="font-medium">{j.jsr_no}</TableCell>
+                <TableCell className="font-medium">
+                  {j.jsr_no}
+                  {j.reinclude ? (
+                    <span className="ml-2 inline-flex items-center rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                      Reinclude
+                    </span>
+                  ) : null}
+                </TableCell>
                 <TableCell>{j.site_name}</TableCell>
-                <TableCell><Money value={j.total} /></TableCell>
-                <TableCell><StatusBadge kind="jsr" status={j.status} /></TableCell>
+                <TableCell>
+                  <Money value={j.total} />
+                  {j.reinclude ? <div className="text-xs text-muted-foreground">balance</div> : null}
+                </TableCell>
+                <TableCell>
+                  <StatusBadge kind="jsr" status={j.status} />
+                  {j.reinclude ? (
+                    <div className="text-xs text-sky-800">
+                      {j.reinclude_from_no}: claimed <Money value={j.prev_claimed} />, certified <Money value={j.prev_certified} />
+                    </div>
+                  ) : null}
+                </TableCell>
               </TableRow>
             ))}
             {locked.map((j) => (
@@ -534,10 +571,10 @@ function ClaimEditor({ lookups, draft, setDraft, editId, onCancel, onSaved, canS
                 <TableCell>🔒</TableCell>
                 <TableCell className="font-medium">{j.jsr_no}</TableCell>
                 <TableCell>{j.site_name}</TableCell>
-                <TableCell><Money value={j.total} /></TableCell>
+                <TableCell><Money value={j.full_total ?? j.total} /></TableCell>
                 <TableCell>
                   <StatusBadge kind="jsr" status={j.status} />
-                  <div className="text-xs text-amber-800">Already claimed in {j.claim_no} ({j.claimed_month})</div>
+                  <div className="text-xs text-amber-800">{lockedReason(j)}</div>
                 </TableCell>
               </TableRow>
             ))}

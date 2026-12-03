@@ -525,7 +525,9 @@ function claimInners(cl, co, nestedJsrs = []) {
   const scheduleRows = jsrs.map((r, i) => [
     String(i + 1),
     escapeHtml(r.wo_ref || '—'),
-    escapeHtml(r.jsr_no),
+    r.reincluded_from_no
+      ? `${escapeHtml(r.jsr_no)}<div style="font-size:10px;font-weight:400;color:#64748b;">Balance reincluded from ${escapeHtml(r.reincluded_from_no)}</div>`
+      : escapeHtml(r.jsr_no),
     fmtMoney(claimLineAmount(r, decided)),
   ]);
   const scheduleTotal = jsrs.reduce((sum, row) => sum + (Number(claimLineAmount(row, decided)) || 0), 0);
