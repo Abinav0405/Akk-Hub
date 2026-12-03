@@ -409,14 +409,17 @@ export default function ClaimPanel({ role, lookups, perms = {}, seedJsrId = null
   );
 }
 
+/** Claim statuses once the client has certified it — short lines can be reincluded (migration 114). */
+const REINCLUDE_AFTER_STATUSES = ['c-approved', 'c-certified', 'c-partial', ...CLAIM_PAYMENT_CERT_STATUSES];
+
 /** Why a JSR can't go on this claim (see staff_list_claim_jsrs / _jsr_claim_line). */
 function lockedReason(j) {
   const where = `${j.claim_no || j.reinclude_from_no || 'another claim'}${j.claimed_month ? ` (${j.claimed_month})` : ''}`;
   if (!j.reinclude) return `Already claimed in ${where}`;
   // Its latest claim is still in progress, or it is the source and a newer claim holds it.
   if (j.claim_no && j.reinclude_from_no && j.claim_no !== j.reinclude_from_no) return `Already claimed in ${where}`;
-  if (j.prev_certified == null || !CLAIM_PAYMENT_CERT_STATUSES.includes(j.reinclude_from_status)) {
-    return `Claimed in ${where}. It can be reincluded once that claim's payment cert shows a shortfall.`;
+  if (j.prev_certified == null || !REINCLUDE_AFTER_STATUSES.includes(j.reinclude_from_status)) {
+    return `Claimed in ${where}. If the client certifies it for less, the balance can be reincluded.`;
   }
   return `Fully certified in ${where}`;
 }
@@ -481,7 +484,7 @@ function ClaimEditor({ lookups, draft, setDraft, editId, onCancel, onSaved, canS
       <div>
         <h2 className="text-lg font-semibold">{editId ? 'Edit monthly progress claim' : 'New monthly progress claim'}</h2>
         <p className="text-sm text-muted-foreground">
-          One claim per contract and month. JSRs already claimed are locked. If a payment cert approved less than was claimed, the JSR can be reincluded for the balance.
+          One claim per contract and month. JSRs already claimed are locked. If the client certified less than was claimed (even $0), the JSR can be reincluded for the balance.
         </p>
       </div>
       <Card className="grid gap-3 p-4 sm:grid-cols-2">
